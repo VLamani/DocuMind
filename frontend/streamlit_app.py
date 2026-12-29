@@ -1,19 +1,29 @@
-import tempfile
-from pathlib import Path
+from urllib.parse import quote
 
+import requests
 import streamlit as st
 
-from app.rag.rag_pipeline import NOT_FOUND, answer
-from app.vectorstore.faiss_store import add_document, delete_document, load_store
-
-UPLOAD_DIR = Path("data/uploads")
+API_URL = "http://127.0.0.1:8001"
 
 st.title("DocuMind")
 
-# Streamlit reruns this whole file on every click.
-# session_state is what survives between reruns.
 if "messages" not in st.session_state:
     st.session_state.messages = []
+
+
+def call_api(method, path, **kwargs):
+    """Send a request to the backend. Raise a readable error if it fails."""
+    try:
+        response = requests.request(method, API_URL + path, timeout=300, **kwargs)
+    except requests.ConnectionError:
+        raise RuntimeError("Cannot reach the API. Is uvicorn running?")
+    if not response.ok:
+        try:
+            detail = response.json()["detail"]
+        except (ValueError, KeyError):
+            detail = f"Server error {response.status_code}. Check the API terminal."
+        raise RuntimeError(detail)
+    return response.json()
 
 
 def show_sources(sources):
@@ -30,30 +40,29 @@ with st.sidebar:
 
     if st.button("Process") and files:
         for file in files:
-            name = Path(file.name).name
             try:
-                with st.spinner(f"Processing {name}..."):
-                    with tempfile.TemporaryDirectory() as folder:
-                        temp_path = Path(folder) / name
-                        temp_path.write_bytes(file.getvalue())
-                        added = add_document(temp_path)
-                    if added:
-                        UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
-                        (UPLOAD_DIR / name).write_bytes(file.getvalue())
-                if added:
-                    st.success(f"{name}: {added} chunks added")
+                with st.spinner(f"Processing {file.name}..."):
+                    result = call_api(
+                        "POST",
+                        "/documents",
+                        files={"file": (file.name, file.getvalue(), "application/pdf")},
+                    )
+                if result["chunks_added"]:
+                    st.success(f"{file.name}: {result['chunks_added']} chunks added")
                 else:
-                    st.info(f"{name}: already indexed")
-            except Exception as error:
-                st.error(f"{name}: {error}")
+                    st.info(f"{file.name}: already indexed")
+            except RuntimeError as error:
+                st.error(f"{file.name}: {error}")
 
-    for name in sorted({c["document"] for c in load_store()[1]}):
-        left, right = st.columns([3, 1])
-        left.write(name)
-        if right.button("Delete", key=f"delete-{name}"):
-            delete_document(name)
-            (UPLOAD_DIR / name).unlink(missing_ok=True)
-            st.rerun()
+    try:
+        for name in call_api("GET", "/documents")["documents"]:
+            left, right = st.columns([3, 1])
+            left.write(name)
+            if right.button("Delete", key=f"delete-{name}"):
+                call_api("DELETE", f"/documents/{quote(name, safe='')}")
+                st.rerun()
+    except RuntimeError as error:
+        st.error(str(error))
 
     if st.button("Clear conversation"):
         st.session_state.messages = []
@@ -72,13 +81,16 @@ if question:
     with st.chat_message("assistant"):
         try:
             with st.spinner("Searching and answering..."):
-                text, chunks, _ = answer(question)
-        except Exception as error:
+                result = call_api("POST", "/ask", json={"question": question})
+        except RuntimeError as error:
             st.error(str(error))
         else:
-            sources = [] if NOT_FOUND in text else chunks
-            st.markdown(text)
-            show_sources(sources)
+            st.markdown(result["answer"])
+            show_sources(result["sources"])
             st.session_state.messages.append(
-                {"role": "assistant", "text": text, "sources": sources}
+                {
+                    "role": "assistant",
+                    "text": result["answer"],
+                    "sources": result["sources"],
+                }
             )
