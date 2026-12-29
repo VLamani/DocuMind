@@ -1,10 +1,12 @@
 import hashlib
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
 import faiss
+from rank_bm25 import BM25Okapi
 
 from app.embeddings.embedding_model import embed
 from app.ingestion.chunking import build_chunks
@@ -71,17 +73,41 @@ def delete_document(name):
     return True
 
 
-def search(question, k=3):
-    """Return the k chunks closest in meaning to the question."""
+STOPWORDS = {"a", "an", "and", "are", "for", "in", "is", "it", "of", "on",
+             "or", "the", "to", "was", "what", "when", "who", "with"}
+
+
+def tokenize(text):
+    """Split text into lowercase words, dropping very common ones."""
+    return [w for w in re.findall(r"\w+", text.lower()) if w not in STOPWORDS]
+
+
+def search(question, k=5):
+    """Hybrid search: combine meaning (FAISS) with exact words (BM25)."""
     index, chunks = load_store()
     if not chunks:
         return []
-    scores, ids = index.search(embed([question]), k)
-    return [
-        {**chunks[i], "score": float(score)}
-        for score, i in zip(scores[0], ids[0])
-        if i != -1
-    ]
+
+    # Ranking 1: every chunk, ordered by closeness in meaning
+    scores, ids = index.search(embed([question]), len(chunks))
+    semantic = [int(i) for i in ids[0] if i != -1]
+    similarity = {int(i): float(s) for s, i in zip(scores[0], ids[0])}
+
+    # Ranking 2: only chunks that share a word with the question
+    documents = [tokenize(c["text"]) for c in chunks]
+    words = tokenize(question)
+    keyword_scores = BM25Okapi(documents).get_scores(words)
+    matches = [i for i, d in enumerate(documents) if set(words) & set(d)]
+    keyword = sorted(matches, key=lambda i: keyword_scores[i], reverse=True)
+
+    # Reciprocal rank fusion: a high place in either list earns points
+    points = {}
+    for ranking in (semantic, keyword):
+        for place, i in enumerate(ranking, start=1):
+            points[i] = points.get(i, 0) + 1 / (60 + place)
+
+    best = sorted(points, key=points.get, reverse=True)[:k]
+    return [{**chunks[i], "score": similarity[i]} for i in best]
 
 
 if __name__ == "__main__":
