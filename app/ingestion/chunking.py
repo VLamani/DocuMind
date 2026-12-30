@@ -30,7 +30,7 @@ def chunk_text(text, size=800, overlap=150):
     return chunks
 
 
-def build_chunks(pages, size=800, overlap=150):
+def build_chunks(pages, size=500, overlap=150):
     results = []
     for page in pages:
         for text in chunk_text(clean_text(page["text"]), size, overlap):
