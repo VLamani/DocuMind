@@ -2,3 +2,5 @@
 .env
 data/
 __pycache__/
+tests/results.csv
+tests/questions.json

@@ -1,6 +1,14 @@
 import sys
 
-from app.llm.hosted_llm import generate
+import os
+
+from dotenv import load_dotenv
+
+load_dotenv()
+if os.getenv("LLM_PROVIDER", "gemini") == "ollama":
+    from app.llm.ollama_llm import generate
+else:
+    from app.llm.hosted_llm import generate
 from app.vectorstore.faiss_store import search
 
 NOT_FOUND = "I could not find this in the uploaded documents."
