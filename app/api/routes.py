@@ -66,7 +66,7 @@ def ask(body: Question):
     except RuntimeError as error:
         raise HTTPException(502, str(error))
 
-        sources = [] if "I could not find" in text else [
+    sources = [] if "I could not find" in text else [
         {"document": c["document"], "page": c["page"], "text": c["text"]}
         for c in chunks
     ]

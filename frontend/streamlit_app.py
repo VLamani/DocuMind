@@ -1,9 +1,10 @@
 from urllib.parse import quote
 
 import requests
+import os
 import streamlit as st
 
-API_URL = "http://127.0.0.1:8001"
+API_URL = os.getenv("API_URL", "http://127.0.0.1:8001")
 
 st.title("DocuMind")
 

@@ -1,0 +1,21 @@
+services:
+  api:
+    build: .
+    command: python -m uvicorn app.main:app --host 0.0.0.0 --port 8001
+    env_file: .env
+    environment:
+      OLLAMA_URL: http://host.docker.internal:11434/api/chat
+    volumes:
+      - ./data:/app/data
+    ports:
+      - "127.0.0.1:8001:8001"
+
+  ui:
+    build: .
+    command: python -m streamlit run frontend/streamlit_app.py --server.address 0.0.0.0
+    environment:
+      API_URL: http://api:8001
+    ports:
+      - "127.0.0.1:8501:8501"
+    depends_on:
+      - api
